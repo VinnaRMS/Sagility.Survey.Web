@@ -1,0 +1,247 @@
+﻿using Microsoft.AspNetCore.Mvc;
+using Sagility.Survey.Web.Models;
+using System.Diagnostics;
+
+namespace Sagility.Survey.Web.Controllers
+{
+    public class SurveyController : Controller
+    {
+        private readonly IHttpClientFactory _httpClientFactory;
+        private readonly IConfiguration _configuration;
+
+        public SurveyController(IHttpClientFactory httpClientFactory, IConfiguration configuration)
+        {
+            _httpClientFactory = httpClientFactory;
+            _configuration = configuration;
+        }
+
+        // Simple landing page: shows a "Start Survey" button
+        [HttpGet]
+        public IActionResult Index()
+        {
+            return View();
+        }
+
+        // POST: Start survey -> calls API /api/Survey/start and redirects to Section 1
+        [HttpPost]
+        public async Task<IActionResult> Start()
+        {
+            var client = _httpClientFactory.CreateClient("SurveyApiClient");
+
+            var request = new StartSurveyRequestVm
+            {
+                SurveyId = 2,         
+                UserId = "EMP001"    
+            };
+
+            var response = await client.PostAsJsonAsync("/api/Survey/start", request);
+            if (!response.IsSuccessStatusCode)
+            {
+                ViewBag.Error = "Unable to start survey. Please try again.";
+                return View("Index");
+            }
+
+            var startResult = await response.Content.ReadFromJsonAsync<StartSurveyResponseVm>();
+            if (startResult == null || startResult.ResponseId <= 0)
+            {
+                ViewBag.Error = "Invalid start response from API.";
+                return View("Index");
+            }
+
+            // redirect to first section
+            return RedirectToAction("Section", new { responseId = startResult.ResponseId, sectionOrder = 1 });
+        }
+
+        // GET: Display a section by order
+        [HttpGet]
+        public async Task<IActionResult> Section(long responseId, int sectionOrder)
+        {
+            var client = _httpClientFactory.CreateClient("SurveyApiClient");
+
+            var response = await client.GetAsync($"/api/Survey/responses/{responseId}/sections/{sectionOrder}");
+            if (!response.IsSuccessStatusCode)
+            {
+                ViewBag.Error = "Unable to load section.";
+                return View("Error");
+            }
+
+            var section = await response.Content.ReadFromJsonAsync<SectionForResponseVm>();
+            if (section == null)
+            {
+                ViewBag.Error = "Section not found.";
+                return View("Error");
+            }
+
+            var vm = new SectionPageViewModel
+            {
+                ResponseId = section.ResponseId,
+                SectionId = section.SectionId,
+                SectionOrder = section.SectionOrder,
+                SectionTitle = section.SectionTitle,
+                SectionDescription = section.SectionDescription,
+                IsSinglePage = section.IsSinglePage,
+                ProgressPercent = section.Progress?.ProgressPercent ?? 0,
+                Questions = section.Questions,
+                TotalSections = 3 
+            };
+
+            return View(vm);
+        }
+
+        // POST: Save section answers and navigate to next section or complete
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> SaveSection(SectionPageViewModel posted)
+        {
+            var client = _httpClientFactory.CreateClient("SurveyApiClient");
+
+            // 1) Re-load the section definition from the API
+            var section = await client.GetFromJsonAsync<SectionForResponseVm>(
+                $"/api/Survey/responses/{posted.ResponseId}/sections/{posted.SectionOrder}");
+
+            if (section == null)
+            {
+                ViewBag.Error = "Unable to load section.";
+                var errorModel = new ErrorViewModel
+                {
+                    RequestId = Activity.Current?.Id ?? HttpContext.TraceIdentifier
+                };
+                return View("Error", errorModel);
+            }
+
+            // 2) Build the view model we will re-display if validation fails
+            var vm = new SectionPageViewModel
+            {
+                ResponseId = section.ResponseId,
+                SectionId = section.SectionId,
+                SectionOrder = section.SectionOrder,
+                SectionTitle = section.SectionTitle,
+                SectionDescription = section.SectionDescription,
+                IsSinglePage = section.IsSinglePage,
+                ProgressPercent = section.Progress?.ProgressPercent ?? 0,
+                TotalSections = posted.TotalSections,
+                Questions = section.Questions
+            };
+
+            var answers = new List<SaveSectionAnswerRequestVm>();
+            int missingMandatory = 0;
+
+            // 3) Read answers from the form and do mandatory validation
+            foreach (var q in vm.Questions)
+            {
+                var answer = new SaveSectionAnswerRequestVm
+                {
+                    QuestionId = q.QuestionId
+                };
+
+                if (q.QuestionType == "SingleSelect")
+                {
+                    var raw = Request.Form[$"single_{q.QuestionId}"].ToString();
+                    if (string.IsNullOrWhiteSpace(raw))
+                    {
+                        if (q.IsMandatory)
+                            missingMandatory++;
+                    }
+                    else if (int.TryParse(raw, out var optId))
+                    {
+                        answer.SelectedOptionId = optId;
+                        q.SelectedOptionId = optId;  
+                    }
+                }
+                else if (q.QuestionType == "MultiSelect")
+                {
+                    var ids = Request.Form[$"multi_{q.QuestionId}_ids"].ToString();
+                    if (string.IsNullOrWhiteSpace(ids))
+                    {
+                        if (q.IsMandatory)
+                            missingMandatory++;
+                    }
+                    else
+                    {
+                        answer.SelectedOptionIds = ids;
+                        q.SelectedOptionIds = ids;
+                    }
+                }
+                else if (q.QuestionType == "LongAnswer")
+                {
+                    var text = Request.Form[$"long_{q.QuestionId}"].ToString();
+                    if (string.IsNullOrWhiteSpace(text))
+                    {
+                        if (q.IsMandatory)
+                            missingMandatory++;
+                    }
+                    else
+                    {
+                        answer.AnswerText = text;
+                        q.AnswerText = text;
+                    }
+                }
+                else if (q.QuestionType == "StarRating")
+                {
+                    var raw = Request.Form[$"star_{q.QuestionId}"].ToString();
+                    if (string.IsNullOrWhiteSpace(raw))
+                    {
+                        if (q.IsMandatory)
+                            missingMandatory++;
+                    }
+                    else if (int.TryParse(raw, out var rating))
+                    {
+                        answer.Rating = rating;
+                        q.Rating = rating;
+                    }
+                }
+
+                answers.Add(answer);
+            }
+
+            // 4) If any mandatory question is missing, re-show same page with answers intact
+            if (missingMandatory > 0)
+            {
+                ViewBag.Error = $"{missingMandatory} mandatory question(s) must be answered before you can continue.";
+                return View("Section", vm);
+            }
+
+            // 5) Call API only after validation passes
+            var payload = new SaveSectionRequestVm
+            {
+                SectionId = vm.SectionId,
+                Answers = answers
+            };
+
+            var response = await client.PostAsJsonAsync(
+                $"/api/Survey/responses/{vm.ResponseId}/sections", payload);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                ViewBag.Error = "Failed to save section.";
+                return View("Section", vm);
+            }
+
+            var result = await response.Content.ReadFromJsonAsync<SaveSectionResultVm>();
+            if (result == null || !result.Ok)
+            {
+                ViewBag.Error = result?.Message ?? "Validation error while saving section.";
+                return View("Section", vm);
+            }
+
+            // 6) Go to next section or complete survey
+            if (vm.SectionOrder < vm.TotalSections)
+            {
+                return RedirectToAction("Section", new
+                {
+                    responseId = vm.ResponseId,
+                    sectionOrder = vm.SectionOrder + 1
+                });
+            }
+
+            await client.PostAsync($"/api/Survey/responses/{vm.ResponseId}/complete", null);
+            return RedirectToAction("Completed");
+        }
+
+        [HttpGet]
+        public IActionResult Completed()
+        {
+            return View();
+        }
+    }
+}

@@ -1,0 +1,274 @@
+﻿@model Sagility.Survey.Web.Models.SectionPageViewModel
+
+@{
+    ViewData["Title"] = "Survey - " + Model.SectionTitle;
+}
+
+<div class="container mt-4">
+    <h3>@Model.SectionTitle</h3>
+    <p class="text-muted">@Model.SectionDescription</p>
+
+    <!-- Progress Bar -->
+    <div class="mb-3">
+        <div class="d-flex justify-content-between">
+            <small>Progress</small>
+            <small>@Model.ProgressPercent %</small>
+        </div>
+        <div class="progress">
+            <div class="progress-bar" role="progressbar"
+                 style="width: @Model.ProgressPercent%">
+            </div>
+        </div>
+    </div>
+
+    @if (ViewBag.Error != null)
+    {
+        <div class="alert alert-danger">@ViewBag.Error</div>
+    }
+
+    <form asp-action="SaveSection" method="post" id="sectionForm">
+        @Html.AntiForgeryToken()
+
+        <input type="hidden" asp-for="ResponseId" />
+        <input type="hidden" asp-for="SectionId" />
+        <input type="hidden" asp-for="SectionOrder" />
+        <input type="hidden" asp-for="TotalSections" />
+
+        @for (var i = 0; i < Model.Questions.Count; i++)
+        {
+            var q = Model.Questions[i];
+
+            <div class="question-block mb-4" data-index="@i">
+                <div class="fw-bold">
+                    @q.DisplayOrder<span>. </span>@q.QuestionText
+                    @if (q.IsMandatory)
+                    {
+                        <span class="text-danger">*</span>
+                    }
+                </div>
+
+                @* Hidden fields so POST has the structure *@
+                <input type="hidden" name="Questions[@i].QuestionId" value="@q.QuestionId" />
+                <input type="hidden" name="Questions[@i].SectionId" value="@q.SectionId" />
+                <input type="hidden" name="Questions[@i].QuestionType" value="@q.QuestionType" />
+                <input type="hidden" name="Questions[@i].IsMandatory" value="@q.IsMandatory" />
+
+                @* For server-side mandatory validation *@
+                @if (q.IsMandatory)
+                {
+                    <input type="hidden" name="MandatoryQuestionIds" value="@q.QuestionId" />
+                }
+
+                @if (q.QuestionType == "SingleSelect")
+                {
+                    foreach (var opt in q.Options)
+                    {
+                        <div class="form-check">
+                            <input class="form-check-input"
+                                   type="radio"
+                                   name="single_@(q.QuestionId)"
+                                   id="single_@(q.QuestionId)_@opt.OptionId"
+                                   value="@opt.OptionId"
+                                   @(q.SelectedOptionId == opt.OptionId ? "checked=\"checked\"" : "") />
+                            <label class="form-check-label" for="single_@(q.QuestionId)_@opt.OptionId">
+                                @opt.OptionText
+                            </label>
+                        </div>
+                    }
+                }
+                else if (q.QuestionType == "MultiSelect")
+                {
+                    var selectedIds = (q.SelectedOptionIds ?? string.Empty)
+                    .Split(',', StringSplitOptions.RemoveEmptyEntries)
+                    .ToHashSet();
+
+                    <input type="hidden"
+                           id="multi_@(q.QuestionId)_ids"
+                           name="multi_@(q.QuestionId)_ids"
+                           value="@q.SelectedOptionIds" />
+
+                    foreach (var opt in q.Options)
+                    {
+                        var isChecked = selectedIds.Contains(opt.OptionId.ToString());
+
+                        <div class="form-check">
+                            <input class="form-check-input multi-checkbox"
+                                   type="checkbox"
+                                   data-question-id="@q.QuestionId"
+                                   value="@opt.OptionId"
+                                   id="multi_@(q.QuestionId)_@opt.OptionId"
+                                   @(isChecked ? "checked=\"checked\"" : "") />
+                            <label class="form-check-label" for="multi_@(q.QuestionId)_@opt.OptionId">
+                                @opt.OptionText
+                            </label>
+                        </div>
+                    }
+                    <small class="text-muted">You can select multiple options.</small>
+                }
+                else if (q.QuestionType == "LongAnswer")
+                {
+                    <textarea class="form-control"
+                      name="long_@(q.QuestionId)"
+                      rows="4"
+                      maxlength="@(q.MaxLength ?? 2000)">@q.AnswerText</textarea>
+                    <small class="text-muted">
+                        Max @((q.MaxLength ?? 2000)) characters.
+                    </small>
+                }
+                else if (q.QuestionType == "StarRating")
+                {
+                    var min = q.RatingMin ?? 1;
+                    var max = q.RatingMax ?? 5;
+
+                    <div class="star-rating" data-question-id="@q.QuestionId">
+                        @for (int rating = max; rating >= min; rating--)
+                        {
+                            <input type="radio"
+                                   name="star_@(q.QuestionId)"
+                                   id="star_@(q.QuestionId)_@rating"
+                                   value="@rating"
+                                   @(q.Rating == rating ? "checked=\"checked\"" : "") />
+                            <label for="star_@(q.QuestionId)_@rating">&#9733;</label>
+                        }
+                    </div>
+                    <small class="text-muted">Rating between @min and @max.</small>
+                }
+            </div>
+        }
+
+        <div class="d-flex justify-content-between mt-3">
+            <div>
+                @if (Model.SectionOrder > 1)
+                {
+                    <a class="btn btn-secondary"
+                       href="@Url.Action("Section", "Survey", new { responseId = Model.ResponseId, sectionOrder = Model.SectionOrder - 1 })">
+                        Previous Section
+                    </a>
+                }
+            </div>
+
+            <button type="submit" class="btn btn-primary">
+                @(Model.SectionOrder == Model.TotalSections ? "Submit Survey" : "Save & Next Section")
+            </button>
+        </div>
+    </form>
+</div>
+
+@section Styles {
+    <style>
+        .star-rating {
+            direction: rtl;
+            display: inline-flex;
+        }
+
+        .star-rating input[type="radio"] {
+            display: none;
+        }
+
+        .star-rating label {
+            font-size: 1.8rem;
+            cursor: pointer;
+            padding: 0 2px;
+        }
+
+        .star-rating input[type="radio"]:checked ~ label,
+        .star-rating label:hover,
+        .star-rating label:hover ~ label {
+            color: gold;
+        }
+
+        /* one-question-at-a-time mode */
+        .question-block {
+            display: block;
+        }
+
+        .question-block.hidden-question {
+            display: none;
+        }
+    </style>
+}
+
+@section Scripts {
+    <script>
+        // Multi-select: selected checkbox values into hidden field
+        document.querySelectorAll('.multi-checkbox').forEach(function (chk) {
+            chk.addEventListener('change', function () {
+                var qId = this.getAttribute('data-question-id');
+                var checkboxes = document.querySelectorAll('.multi-checkbox[data-question-id="' + qId + '"]');
+                var selected = [];
+                checkboxes.forEach(function (cb) {
+                    if (cb.checked) {
+                        selected.push(cb.value);
+                    }
+                });
+                var hidden = document.getElementById('multi_' + qId + '_ids');
+                if (hidden) {
+                    hidden.value = selected.join(',');
+                }
+            });
+        });
+
+        // One-question-at-a-time behaviour (if IsSinglePage == false)
+        document.addEventListener('DOMContentLoaded', function () {
+            var isSinglePage = @Model.IsSinglePage.ToString().ToLowerInvariant(); 
+
+            // isSinglePage == true, show all questions, no per-question nav
+            if (isSinglePage) {
+                return;
+            }
+
+            var blocks = document.querySelectorAll('.question-block');
+            if (!blocks || blocks.length === 0) return;
+
+            var currentIndex = 0;
+
+            function showQuestion(index) {
+                blocks.forEach(function (b, i) {
+                    if (i === index) {
+                        b.classList.remove('hidden-question');
+                    } else {
+                        b.classList.add('hidden-question');
+                    }
+                });
+            }
+
+            var form = document.getElementById('sectionForm');
+            if (!form) return;
+
+            // Create nav buttons
+            var navDiv = document.createElement('div');
+            navDiv.className = 'd-flex justify-content-between mt-3';
+
+            var prevBtn = document.createElement('button');
+            prevBtn.type = 'button';
+            prevBtn.className = 'btn btn-outline-secondary';
+            prevBtn.textContent = 'Previous Question';
+            prevBtn.onclick = function () {
+                if (currentIndex > 0) {
+                    currentIndex--;
+                    showQuestion(currentIndex);
+                }
+            };
+
+            var nextBtn = document.createElement('button');
+            nextBtn.type = 'button';
+            nextBtn.className = 'btn btn-outline-primary';
+            nextBtn.textContent = 'Next Question';
+            nextBtn.onclick = function () {
+                if (currentIndex < blocks.length - 1) {
+                    currentIndex++;
+                    showQuestion(currentIndex);
+                }
+            };
+
+            navDiv.appendChild(prevBtn);
+            navDiv.appendChild(nextBtn);
+
+            // Append nav at the end of the form, just before the section-level buttons
+            form.appendChild(navDiv);
+
+            // Initially show first question only
+            showQuestion(currentIndex);
+        });
+    </script>
+}

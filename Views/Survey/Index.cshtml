@@ -1,0 +1,17 @@
+﻿@{
+    ViewData["Title"] = "Employee Survey";
+}
+
+<div class="container mt-5">
+    <h2>Employee Experience Survey</h2>
+    <p>Please click the button below to start the survey.</p>
+
+    @if (ViewBag.Error != null)
+    {
+        <div class="alert alert-danger">@ViewBag.Error</div>
+    }
+
+    <form asp-action="Start" method="post">
+        <button type="submit" class="btn btn-primary">Start Survey</button>
+    </form>
+</div>
