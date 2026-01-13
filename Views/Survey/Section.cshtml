@@ -33,6 +33,7 @@
         <input type="hidden" asp-for="SectionId" />
         <input type="hidden" asp-for="SectionOrder" />
         <input type="hidden" asp-for="TotalSections" />
+        <input type="hidden" asp-for="FirstUnansweredMandatoryIndex" />
 
         @for (var i = 0; i < Model.Questions.Count; i++)
         {
@@ -53,7 +54,7 @@
                 <input type="hidden" name="Questions[@i].QuestionType" value="@q.QuestionType" />
                 <input type="hidden" name="Questions[@i].IsMandatory" value="@q.IsMandatory" />
 
-                @* For server-side mandatory validation *@
+                @* For potential server-side processing of mandatory IDs (optional) *@
                 @if (q.IsMandatory)
                 {
                     <input type="hidden" name="MandatoryQuestionIds" value="@q.QuestionId" />
@@ -140,14 +141,19 @@
             <div>
                 @if (Model.SectionOrder > 1)
                 {
-                    <a class="btn btn-secondary"
-                       href="@Url.Action("Section", "Survey", new { responseId = Model.ResponseId, sectionOrder = Model.SectionOrder - 1 })">
+                    <button type="submit"
+                            name="navDirection"
+                            value="prev"
+                            class="btn btn-secondary">
                         Previous Section
-                    </a>
+                    </button>
                 }
             </div>
 
-            <button type="submit" class="btn btn-primary">
+            <button type="submit"
+                    name="navDirection"
+                    value="next"
+                    class="btn btn-primary">
                 @(Model.SectionOrder == Model.TotalSections ? "Submit Survey" : "Save & Next Section")
             </button>
         </div>
@@ -161,30 +167,30 @@
             display: inline-flex;
         }
 
-        .star-rating input[type="radio"] {
-            display: none;
-        }
+            .star-rating input[type="radio"] {
+                display: none;
+            }
 
-        .star-rating label {
-            font-size: 1.8rem;
-            cursor: pointer;
-            padding: 0 2px;
-        }
+            .star-rating label {
+                font-size: 1.8rem;
+                cursor: pointer;
+                padding: 0 2px;
+            }
 
-        .star-rating input[type="radio"]:checked ~ label,
-        .star-rating label:hover,
-        .star-rating label:hover ~ label {
-            color: gold;
-        }
+                .star-rating input[type="radio"]:checked ~ label,
+                .star-rating label:hover,
+                .star-rating label:hover ~ label {
+                    color: gold;
+                }
 
         /* one-question-at-a-time mode */
         .question-block {
             display: block;
         }
 
-        .question-block.hidden-question {
-            display: none;
-        }
+            .question-block.hidden-question {
+                display: none;
+            }
     </style>
 }
 
@@ -210,9 +216,10 @@
 
         // One-question-at-a-time behaviour (if IsSinglePage == false)
         document.addEventListener('DOMContentLoaded', function () {
-            var isSinglePage = @Model.IsSinglePage.ToString().ToLowerInvariant(); 
+            // Emit JS boolean directly: true or false
+            var isSinglePage = @Model.IsSinglePage.ToString().ToLowerInvariant();
 
-            // isSinglePage == true, show all questions, no per-question nav
+            // If section is single-page (true), show all questions, no per-question nav
             if (isSinglePage) {
                 return;
             }
@@ -220,7 +227,13 @@
             var blocks = document.querySelectorAll('.question-block');
             if (!blocks || blocks.length === 0) return;
 
-            var currentIndex = 0;
+            // Start from first unanswered mandatory question index
+            var firstMissingIndex = @Model.FirstUnansweredMandatoryIndex;
+            if (isNaN(firstMissingIndex) || firstMissingIndex < 0 || firstMissingIndex >= blocks.length) {
+                firstMissingIndex = 0;
+            }
+
+            var currentIndex = firstMissingIndex;
 
             function showQuestion(index) {
                 blocks.forEach(function (b, i) {
@@ -267,7 +280,7 @@
             // Append nav at the end of the form, just before the section-level buttons
             form.appendChild(navDiv);
 
-            // Initially show first question only
+            // Initially show the target question
             showQuestion(currentIndex);
         });
     </script>

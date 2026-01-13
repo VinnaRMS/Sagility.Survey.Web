@@ -90,9 +90,9 @@ namespace Sagility.Survey.Web.Controllers
 
         // POST: Save section answers and navigate to next section or complete
         [HttpPost]
-        [ValidateAntiForgeryToken]
         public async Task<IActionResult> SaveSection(SectionPageViewModel posted)
         {
+            var navDirection = Request.Form["navDirection"].ToString(); 
             var client = _httpClientFactory.CreateClient("SurveyApiClient");
 
             // 1) Re-load the section definition from the API
@@ -120,44 +120,41 @@ namespace Sagility.Survey.Web.Controllers
                 IsSinglePage = section.IsSinglePage,
                 ProgressPercent = section.Progress?.ProgressPercent ?? 0,
                 TotalSections = posted.TotalSections,
-                Questions = section.Questions
+                Questions = section.Questions,
+                FirstUnansweredMandatoryIndex = 0
             };
 
             var answers = new List<SaveSectionAnswerRequestVm>();
             int missingMandatory = 0;
+            int? firstMissingIndex = null;
 
             // 3) Read answers from the form and do mandatory validation
-            foreach (var q in vm.Questions)
+            for (int i = 0; i < vm.Questions.Count; i++)
             {
+                var q = vm.Questions[i];
                 var answer = new SaveSectionAnswerRequestVm
                 {
                     QuestionId = q.QuestionId
                 };
 
+                bool answered = false;
+
                 if (q.QuestionType == "SingleSelect")
                 {
                     var raw = Request.Form[$"single_{q.QuestionId}"].ToString();
-                    if (string.IsNullOrWhiteSpace(raw))
+                    if (!string.IsNullOrWhiteSpace(raw) && int.TryParse(raw, out var optId))
                     {
-                        if (q.IsMandatory)
-                            missingMandatory++;
-                    }
-                    else if (int.TryParse(raw, out var optId))
-                    {
+                        answered = true;
                         answer.SelectedOptionId = optId;
-                        q.SelectedOptionId = optId;  
+                        q.SelectedOptionId = optId; 
                     }
                 }
                 else if (q.QuestionType == "MultiSelect")
                 {
                     var ids = Request.Form[$"multi_{q.QuestionId}_ids"].ToString();
-                    if (string.IsNullOrWhiteSpace(ids))
+                    if (!string.IsNullOrWhiteSpace(ids))
                     {
-                        if (q.IsMandatory)
-                            missingMandatory++;
-                    }
-                    else
-                    {
+                        answered = true;
                         answer.SelectedOptionIds = ids;
                         q.SelectedOptionIds = ids;
                     }
@@ -165,13 +162,9 @@ namespace Sagility.Survey.Web.Controllers
                 else if (q.QuestionType == "LongAnswer")
                 {
                     var text = Request.Form[$"long_{q.QuestionId}"].ToString();
-                    if (string.IsNullOrWhiteSpace(text))
+                    if (!string.IsNullOrWhiteSpace(text))
                     {
-                        if (q.IsMandatory)
-                            missingMandatory++;
-                    }
-                    else
-                    {
+                        answered = true;
                         answer.AnswerText = text;
                         q.AnswerText = text;
                     }
@@ -179,15 +172,20 @@ namespace Sagility.Survey.Web.Controllers
                 else if (q.QuestionType == "StarRating")
                 {
                     var raw = Request.Form[$"star_{q.QuestionId}"].ToString();
-                    if (string.IsNullOrWhiteSpace(raw))
+                    if (!string.IsNullOrWhiteSpace(raw) && int.TryParse(raw, out var rating))
                     {
-                        if (q.IsMandatory)
-                            missingMandatory++;
-                    }
-                    else if (int.TryParse(raw, out var rating))
-                    {
+                        answered = true;
                         answer.Rating = rating;
                         q.Rating = rating;
+                    }
+                }
+
+                if (q.IsMandatory && !answered)
+                {
+                    missingMandatory++;
+                    if (firstMissingIndex == null)
+                    {
+                        firstMissingIndex = i;
                     }
                 }
 
@@ -198,6 +196,7 @@ namespace Sagility.Survey.Web.Controllers
             if (missingMandatory > 0)
             {
                 ViewBag.Error = $"{missingMandatory} mandatory question(s) must be answered before you can continue.";
+                vm.FirstUnansweredMandatoryIndex = firstMissingIndex ?? 0;
                 return View("Section", vm);
             }
 
@@ -224,18 +223,40 @@ namespace Sagility.Survey.Web.Controllers
                 return View("Section", vm);
             }
 
-            // 6) Go to next section or complete survey
-            if (vm.SectionOrder < vm.TotalSections)
+            // 6) Navigation after successful save
+            if (navDirection == "prev" && vm.SectionOrder > 1)
             {
+                var prevOrder = vm.SectionOrder - 1;
                 return RedirectToAction("Section", new
                 {
                     responseId = vm.ResponseId,
-                    sectionOrder = vm.SectionOrder + 1
+                    sectionOrder = prevOrder
                 });
             }
 
-            await client.PostAsync($"/api/Survey/responses/{vm.ResponseId}/complete", null);
-            return RedirectToAction("Completed");
+            if (navDirection == "next")
+            {
+                if (vm.SectionOrder < vm.TotalSections)
+                {
+                    var nextOrder = vm.SectionOrder + 1;
+                    return RedirectToAction("Section", new
+                    {
+                        responseId = vm.ResponseId,
+                        sectionOrder = nextOrder
+                    });
+                }
+
+                // Last section, "Submit Survey"
+                await client.PostAsync($"/api/Survey/responses/{vm.ResponseId}/complete", null);
+                return RedirectToAction("Completed");
+            }
+
+            // Fallback: reload same section
+            return RedirectToAction("Section", new
+            {
+                responseId = vm.ResponseId,
+                sectionOrder = vm.SectionOrder
+            });
         }
 
         [HttpGet]

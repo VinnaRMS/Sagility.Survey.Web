@@ -12,6 +12,8 @@
 
         public int ProgressPercent { get; set; }
 
+        public int FirstUnansweredMandatoryIndex { get; set; } = 0;
+
         public List<SurveyQuestionVm> Questions { get; set; } = new();
     }
 }
